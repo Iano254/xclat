@@ -4,28 +4,30 @@ import (
 	"database/sql"
 	"flag"
 	"fmt"
+	"go/xclat/api/controllers"
+	"go/xclat/model"
+	"log"
+	"os"
+
 	"github.com/gin-gonic/gin"
 	_ "github.com/lib/pq"
 	"github.com/streadway/amqp"
 	"gopkg.in/ini.v1"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
-	"log"
-	"os"
 )
-import "go/spribe/api/controllers"
 
 func main() {
 	var a controllers.Controller
 	os.Setenv("TZ", "Africa/Nairobi")
-	//f, err := os.OpenFile("./spribe.log", os.O_RDWR|os.O_CREATE|os.O_APPEND, 0666)
-	f, err := os.OpenFile("/app/spribe-betchapaa/spribe.log", os.O_RDWR|os.O_CREATE|os.O_APPEND, 0666)
+	//f, err := os.OpenFile("./xclat.log", os.O_RDWR|os.O_CREATE|os.O_APPEND, 0666)
+	f, err := os.OpenFile("/app/xclat-kuomoka/xclat.log", os.O_RDWR|os.O_CREATE|os.O_APPEND, 0666)
 	if err != nil {
 		log.Fatalf("error opening file: %v", err)
 	}
 	defer f.Close()
-	//configFile := flag.String("config", "./spribe.ini", "Location to config file")
-	configFile := flag.String("config", "/app/spribe-betchapaa/spribe.ini", "Location to config file")
+	//configFile := flag.String("config", "./xclat.ini", "Location to config file")
+	configFile := flag.String("config", "/app/xclat-kuomoka/xclat.ini", "Location to config file")
 	flag.Parse()
 	config, err := ini.Load(*configFile)
 	if err != nil {
@@ -81,26 +83,37 @@ func main() {
 	a.GDB = db2
 	a.Config = config
 
-	//err = db2.AutoMigrate(&model.CasinoGames{}, &model.Jurisdictions{}, &model.Features{}, &model.PpBets{}, &model.PpBonusWin{}, &model.PpJackpotWin{}, &model.PpResults{}, &model.PpPromoWin{}, &model.PpRefund{})
-	//if err != nil {
-	//	log.Fatal("failed to migrate database: ", err)
-	//}
+	if err := migrateXclatWallet(db2); err != nil {
+		log.Fatal("failed to migrate xclat wallet schema: ", err)
+	}
+
 	router := gin.Default()
 	// Lets define routes here
 	//router.GET("/games/list", a.ListGames)
 	//router.POST("/games/url", a.GetGameURL)
 	// Wallet Listener API
-	router.POST("/auth", a.Authenticate)
-	router.POST("/info", a.PlayerInfo)
-	router.POST("/withdraw", a.Withdraw)
-	router.POST("/deposit", a.Deposit)
-	router.POST("/rollback", a.Rollback)
+	wallet := router.Group("/")
+	wallet.Use(a.AuthMiddleware)
+	wallet.POST("/auth", a.Authenticate)
+	wallet.POST("/info", a.PlayerInfo)
+	wallet.POST("/withdraw", a.Withdraw)
+	wallet.POST("/deposit", a.Deposit)
+	wallet.POST("/rollback", a.Rollback)
 
-	router.Run("localhost:9042")
+	router.Run("localhost:9059")
 }
 
 func failOnError(err error, msg string) {
 	if err != nil {
 		log.Fatalf("%s: %s", msg, err)
 	}
+}
+
+func migrateXclatWallet(db *gorm.DB) error {
+	return db.AutoMigrate(
+		&model.Session{},
+		&model.XclatWithdraw{},
+		&model.XclatDeposit{},
+		&model.XclatRollback{},
+	)
 }

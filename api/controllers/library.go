@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
-	"go/spribe/model"
+	"go/xclat/model"
 	"log"
 	"math"
 	"net/http"
@@ -44,7 +44,7 @@ func (a Controller) RollbackOld(c *gin.Context) {
 	balance := GiveMeCash(bal)
 
 	var trx model.Transaction
-	if err := a.GDB.Where("reference = ? and subtype like 'Spribe%'", requestPayload.ProviderTxId).First(&trx).Error; err != nil {
+	if err := a.GDB.Where("reference = ? and subtype like 'Xclat%'", requestPayload.ProviderTxId).First(&trx).Error; err != nil {
 		log.Println("Error getting player transaction", err.Error())
 		res := new(model.RollbackResponse)
 		res.Code = 500
@@ -55,7 +55,7 @@ func (a Controller) RollbackOld(c *gin.Context) {
 
 	}
 	// Check for duplicate transaction
-	isDuplicateTransaction, duplicateTransactionId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Spribe ROLLBACK")
+	isDuplicateTransaction, duplicateTransactionId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Xclat ROLLBACK")
 	if isDuplicateTransaction {
 		res := model.ResultResponse{
 			Balance:       balance,
@@ -76,8 +76,8 @@ func (a Controller) RollbackOld(c *gin.Context) {
 		CreationDate: a.getCurrentTime(),
 		LogId:        newUUID,
 		Reference:    requestPayload.ProviderTxId,
-		Remarks:      "Spribe Rollback Transaction",
-		Subtype:      "Spribe ROLLBACK",
+		Remarks:      "Xclat Rollback Transaction",
+		Subtype:      "Xclat ROLLBACK",
 		Type:         transactionType,
 		UpdateDate:   a.getCurrentTime(),
 		Customer:     uidInt,
@@ -113,10 +113,10 @@ func (a Controller) RollbackOld(c *gin.Context) {
 		return
 	}
 	// Create Bet
-	refund := model.SpribeRollback{
+	refund := model.XclatRollback{
 		SessionToken:         requestPayload.SessionToken,
 		Amount:               requestPayload.Amount,
-		Game:                 fmt.Sprintf("%d",requestPayload.Game),
+		Game:                 fmt.Sprintf("%d", requestPayload.Game),
 		UserId:               requestPayload.UserId,
 		Provider:             requestPayload.Provider,
 		ProviderTxId:         requestPayload.ProviderTxId,
@@ -179,7 +179,7 @@ func (a Controller) RollbackOld(c *gin.Context) {
 //	bonus = math.Floor(bonus*100) / 100
 //	balance := GiveMeCash(bal)
 //	// Check for duplicate transaction
-//	isDuplicateTransaction, duplicateTransactionId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Spribe Deposit")
+//	isDuplicateTransaction, duplicateTransactionId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Xclat Deposit")
 //	if isDuplicateTransaction {
 //		res := model.ResultResponse{
 //			TransactionId: duplicateTransactionId,
@@ -197,8 +197,8 @@ func (a Controller) RollbackOld(c *gin.Context) {
 //		CreationDate: a.getCurrentTime(),
 //		LogId:        newUUID,
 //		Reference:    requestPayload.ProviderTxId,
-//		Remarks:      "Spribe Deposit Transaction",
-//		Subtype:      "Spribe Deposit",
+//		Remarks:      "Xclat Deposit Transaction",
+//		Subtype:      "Xclat Deposit",
 //		Type:         "CREDIT",
 //		UpdateDate:   a.getCurrentTime(),
 //		Customer:     uidInt,
@@ -228,7 +228,7 @@ func (a Controller) RollbackOld(c *gin.Context) {
 //		return
 //	}
 //	// Create Bet
-//	bet := model.SpribeDeposit{
+//	bet := model.XclatDeposit{
 //		SessionToken:         requestPayload.SessionToken,
 //		Amount:               requestPayload.Amount,
 //		Game:                 requestPayload.Game,
@@ -293,7 +293,7 @@ func (a Controller) RollbackOld(c *gin.Context) {
 //	cashBalance := GiveMeCash(bal)
 //	balance := bonus + cashBalance
 //	// Check for duplicate bet transaction
-//	isDuplicateTransaction, duplicateTransactionId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Spribe Withdrawal")
+//	isDuplicateTransaction, duplicateTransactionId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Xclat Withdrawal")
 //	if isDuplicateTransaction {
 //
 //		res := model.BetResponse{
@@ -320,8 +320,8 @@ func (a Controller) RollbackOld(c *gin.Context) {
 //		CreationDate: a.getCurrentTime(),
 //		LogId:        newUUID,
 //		Reference:    requestPayload.ProviderTxId,
-//		Remarks:      "Spribe Withdrawal Transaction",
-//		Subtype:      "Spribe Withdrawal",
+//		Remarks:      "Xclat Withdrawal Transaction",
+//		Subtype:      "Xclat Withdrawal",
 //		Type:         "DEBIT",
 //		UpdateDate:   a.getCurrentTime(),
 //		Customer:     uidInt,
@@ -351,7 +351,7 @@ func (a Controller) RollbackOld(c *gin.Context) {
 //	}
 //	// Create Bet
 //
-//	bet := model.SpribeWithdraw{
+//	bet := model.XclatWithdraw{
 //		UserId:       requestPayload.UserId,
 //		SessionToken: requestPayload.SessionToken,
 //		Currency:     requestPayload.Currency,

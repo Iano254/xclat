@@ -7,7 +7,7 @@ package controllers
 //	"encoding/json"
 //	"fmt"
 //	"github.com/gin-gonic/gin"
-//	"go/spribe/model"
+//	"go/xclat/model"
 //	"log"
 //	"net/http"
 //	"time"
@@ -22,9 +22,9 @@ package controllers
 //
 //}
 //func (a Controller) ListGames(c *gin.Context) {
-//	host := a.Config.Section("spribe").Key("service_domain").String()
-//	secureLogin := a.Config.Section("spribe").Key("secure_login").String()
-//	secret := a.Config.Section("spribe").Key("secret_key").String()
+//	host := a.Config.Section("xclat").Key("service_domain").String()
+//	secureLogin := a.Config.Section("xclat").Key("secure_login").String()
+//	secret := a.Config.Section("xclat").Key("secret_key").String()
 //	uri := "/IntegrationService/v3/http/CasinoGameAPI/getCasinoGames/"
 //	options := "GetFeatures"
 //	payloadString := fmt.Sprintf("options=%s&secureLogin=%s", options, secureLogin)
@@ -128,18 +128,18 @@ package controllers
 //		log.Println("Found error binding json ", err.Error())
 //		return
 //	}
-//	host := a.Config.Section("spribe").Key("service_domain").String()
-//	secureLogin := a.Config.Section("spribe").Key("secure_login").String()
-//	secret := a.Config.Section("spribe").Key("secret_key").String()
-//	lobbyUrl := a.Config.Section("spribe").Key("lobby_url").String()
-//	cashierUrl := a.Config.Section("spribe").Key("cashier_url").String()
-//	promoConfig := a.Config.Section("spribe").Key("promo").String()
-//	jurisdiction := a.Config.Section("spribe").Key("jurisdiction").String()
-//	operatorGameHistory := a.Config.Section("spribe").Key("game_history_url").String()
+//	host := a.Config.Section("xclat").Key("service_domain").String()
+//	secureLogin := a.Config.Section("xclat").Key("secure_login").String()
+//	secret := a.Config.Section("xclat").Key("secret_key").String()
+//	lobbyUrl := a.Config.Section("xclat").Key("lobby_url").String()
+//	cashierUrl := a.Config.Section("xclat").Key("cashier_url").String()
+//	promoConfig := a.Config.Section("xclat").Key("promo").String()
+//	jurisdiction := a.Config.Section("xclat").Key("jurisdiction").String()
+//	operatorGameHistory := a.Config.Section("xclat").Key("game_history_url").String()
 //	uri := "/IntegrationService/v3/http/CasinoGameAPI/game/url/"
 //	Url := fmt.Sprintf("%s%s", host, uri)
 //	language := "EN"
-//	currencyCode := a.Config.Section("spribe").Key("currency_code").String()
+//	currencyCode := a.Config.Section("xclat").Key("currency_code").String()
 //	hash := ""
 //	payloadString := ""
 //	// Create payload string
@@ -187,9 +187,9 @@ package controllers
 //		log.Println("Found error binding json ", err.Error())
 //		return
 //	}
-//	host := a.Config.Section("spribe").Key("service_domain").String()
-//	secureLogin := a.Config.Section("spribe").Key("secure_login").String()
-//	secret := a.Config.Section("spribe").Key("secret_key").String()
+//	host := a.Config.Section("xclat").Key("service_domain").String()
+//	secureLogin := a.Config.Section("xclat").Key("secure_login").String()
+//	secret := a.Config.Section("xclat").Key("secret_key").String()
 //	uri := "/IntegrationService/v3/JackpotFeeds/extended/winners/?"
 //	Url := fmt.Sprintf("%s%s", host, uri)
 //	hash := ""
@@ -246,9 +246,9 @@ package controllers
 //}
 //func (a Controller) GetJackpots(c *gin.Context) {
 //
-//	host := a.Config.Section("spribe").Key("service_domain").String()
-//	secureLogin := a.Config.Section("spribe").Key("secure_login").String()
-//	secret := a.Config.Section("spribe").Key("secret_key").String()
+//	host := a.Config.Section("xclat").Key("service_domain").String()
+//	secureLogin := a.Config.Section("xclat").Key("secure_login").String()
+//	secret := a.Config.Section("xclat").Key("secret_key").String()
 //	uri := "/IntegrationService/v3/JackpotFeeds/extended/jackpots/?"
 //	Url := fmt.Sprintf("%s%s", host, uri)
 //	hash := ""

@@ -5,12 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"go/spribe/model"
+	"go/xclat/model"
 	"io"
 	"log"
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/google/uuid"
@@ -31,8 +32,27 @@ func (a Controller) Authenticate(c *gin.Context) {
 		return
 	}
 	log.Println("Completed binding authenticate request ")
-	currencyCode := "KES"
+	currencyCode := a.configuredCurrency()
 	token := requestPayload.UserToken
+	if strings.EqualFold(token, "demo") && requestPayload.SessionToken != "" {
+		res := model.AuthenticateResponse{
+			Code:    200,
+			Message: "ok",
+			Data: struct {
+				UserId   string  `json:"user_id"`
+				Username string  `json:"username"`
+				Balance  float64 `json:"balance"`
+				Currency string  `json:"currency"`
+			}{
+				UserId:   "demo",
+				Username: "Demo",
+				Balance:  0,
+				Currency: currencyCode,
+			},
+		}
+		c.IndentedJSON(http.StatusOK, res)
+		return
+	}
 	// Find the user
 	var uid, keyUid int64
 	var name, bal string
@@ -42,10 +62,10 @@ func (a Controller) Authenticate(c *gin.Context) {
 	if err != nil {
 		log.Println("Error getting player uid", err.Error())
 		res := new(model.AuthenticateResponse)
-		res.Code = 402
+		res.Code = 401
 		res.Message = "User token is invalid"
 
-		c.JSON(http.StatusBadRequest, res)
+		c.JSON(http.StatusOK, res)
 		return
 
 	}
@@ -139,6 +159,17 @@ func (a Controller) PlayerInfo(c *gin.Context) {
 	}
 	// Find the user
 	uidInt, _ := strconv.Atoi(requestPayload.UserId)
+	if requestPayload.UserId == "demo" {
+		res := new(model.PlayerInfoResponse)
+		res.Code = 200
+		res.Message = "ok"
+		res.Data.UserId = "demo"
+		res.Data.Balance = 0
+		res.Data.Currency = a.configuredCurrency()
+		res.Data.Username = "Demo"
+		c.IndentedJSON(http.StatusOK, res)
+		return
+	}
 	var uid int64
 	var name, bal string
 	var bonus float64
@@ -156,15 +187,54 @@ func (a Controller) PlayerInfo(c *gin.Context) {
 	}
 	bonus = math.Floor(bonus*100) / 100
 	res := new(model.PlayerInfoResponse)
-	res.Code = 0
+	res.Code = 200
 	res.Message = "ok"
 	res.Data.UserId = fmt.Sprintf("%d", uidInt)
 	res.Data.Balance = GiveMeCash(bal)
-	res.Data.Currency = "KES"
+	res.Data.Currency = a.configuredCurrency()
 	res.Data.Username = name
 
 	c.IndentedJSON(http.StatusOK, res)
 	return
+}
+
+func (a Controller) configuredCurrency() string {
+	currency := strings.ToUpper(a.Config.Section("xclat").Key("currency_code").String())
+	if currency == "" {
+		return "KES"
+	}
+	return currency
+}
+
+func isFreeBetPromo(promo *model.Promo) bool {
+	if promo == nil {
+		return false
+	}
+	return promo.Active || strings.EqualFold(promo.Type, "FREE_BET")
+}
+
+func transferResponse(code int, message string, userID, operatorTxID, provider, providerTxID string, oldBalance, newBalance float64, currency string) model.TransferData {
+	return model.TransferData{
+		UserId:       userID,
+		OperatorTxId: operatorTxID,
+		Provider:     provider,
+		ProviderTxId: providerTxID,
+		OldBalance:   model.Money(math.Round(oldBalance*100) / 100),
+		NewBalance:   model.Money(math.Round(newBalance*100) / 100),
+		Currency:     currency,
+	}
+}
+
+func FindDuplicateTransaction(a Controller, reference string, subtype string) (*model.Transaction, error) {
+	var duplicateTransaction model.Transaction
+	err := a.GDB.Where("subtype = ? and reference = ?", subtype, reference).First(&duplicateTransaction).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &duplicateTransaction, nil
 }
 func CheckDuplicateTransaction(a Controller, reference string, subtype string) (result bool, transactionId string, e error) {
 	var duplicateTransaction model.Transaction
@@ -221,16 +291,30 @@ func (a Controller) Withdraw(c *gin.Context) {
 	if err := c.BindJSON(&requestPayload); err != nil {
 		log.Println("Error binding json: ", err.Error())
 		c.JSON(http.StatusBadRequest, model.WithdrawResponse{
-			Code:    500,
+			Code:    400,
 			Message: "Invalid request",
+		})
+		return
+	}
+	if requestPayload.Amount <= 0 {
+		c.JSON(http.StatusOK, model.WithdrawResponse{
+			Code:    400,
+			Message: "amount must be greater than zero",
+		})
+		return
+	}
+	if !strings.EqualFold(requestPayload.Provider, "xclat") || !strings.EqualFold(fmt.Sprintf("%v", requestPayload.Game), "aviator") {
+		c.JSON(http.StatusOK, model.WithdrawResponse{
+			Code:    400,
+			Message: "Invalid provider or game",
 		})
 		return
 	}
 
 	uidInt, err := strconv.Atoi(requestPayload.UserId)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, model.WithdrawResponse{
-			Code:    500,
+		c.JSON(http.StatusOK, model.WithdrawResponse{
+			Code:    401,
 			Message: "Invalid userId",
 		})
 		return
@@ -277,9 +361,18 @@ func (a Controller) Withdraw(c *gin.Context) {
 	balance := bonus + cashBalance
 
 	// Check duplicate transaction
-	isDuplicate, duplicateTxId, _ := CheckDuplicateTransaction(a, fmt.Sprintf("%d", requestPayload.ProviderTxId), "Spribe Withdrawal")
-	if isDuplicate {
-		log.Println("Duplicate transaction found:", duplicateTxId)
+	duplicate, err := FindDuplicateTransaction(a, requestPayload.ProviderTxId, "Xclat Withdrawal")
+	if err != nil {
+		tx.Rollback()
+		log.Println("Error checking duplicate transaction:", err)
+		c.JSON(http.StatusInternalServerError, model.WithdrawResponse{
+			Code:    500,
+			Message: "Internal error",
+		})
+		return
+	}
+	if duplicate != nil {
+		log.Println("Duplicate transaction found:", duplicate.LogId)
 		err := tx.Rollback()
 		if err != nil {
 			log.Println("Error rolling back:", err.Error())
@@ -289,15 +382,28 @@ func (a Controller) Withdraw(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusBadRequest, model.WithdrawResponse{
+		oldBalance := duplicate.Balance + duplicate.Amount
+		c.JSON(http.StatusOK, model.WithdrawResponse{
 			Code:    409,
 			Message: "Duplicate transaction",
+			Data: transferResponse(
+				409,
+				"Duplicate transaction",
+				requestPayload.UserId,
+				duplicate.LogId,
+				requestPayload.Provider,
+				requestPayload.ProviderTxId,
+				oldBalance,
+				duplicate.Balance,
+				a.configuredCurrency(),
+			),
 		})
 		return
 	}
 
 	betAmount := requestPayload.Amount
-	if betAmount > balance {
+	freeBet := isFreeBetPromo(requestPayload.Promo)
+	if !freeBet && betAmount > balance {
 		err = tx.Rollback()
 		if err != nil {
 			log.Println("Error rolling back:", err.Error())
@@ -307,24 +413,30 @@ func (a Controller) Withdraw(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusInternalServerError, model.WithdrawResponse{
+		c.JSON(http.StatusOK, model.WithdrawResponse{
 			Code:    402,
 			Message: "Insufficient fund",
 		})
 		return
 	}
 	// Deduct balance
-	newBonus, newCashBalance, _, _ := DebitAmount(bonus, cashBalance, betAmount)
+	newBonus, newCashBalance := bonus, cashBalance
+	appliedAmount := betAmount
+	if freeBet {
+		appliedAmount = 0
+	} else {
+		newBonus, newCashBalance, _, _ = DebitAmount(bonus, cashBalance, betAmount)
+	}
 	balString := fmt.Sprintf("%.2f", newCashBalance)
 	// Create transaction record
 	newUUID := uuid.New().String()
 	transaction := model.Transaction{
-		Amount:       betAmount,
+		Amount:       appliedAmount,
 		CreationDate: a.getCurrentTime(),
 		LogId:        newUUID,
-		Reference:    fmt.Sprintf("%d", requestPayload.ProviderTxId),
-		Remarks:      fmt.Sprintf("Spribe Withdrawal Transaction Balance: %.2f", newCashBalance),
-		Subtype:      "Spribe Withdrawal",
+		Reference:    requestPayload.ProviderTxId,
+		Remarks:      fmt.Sprintf("Xclat Withdrawal Transaction Balance: %.2f", newCashBalance),
+		Subtype:      "Xclat Withdrawal",
 		Type:         "DEBIT",
 		UpdateDate:   a.getCurrentTime(),
 		Customer:     uidInt,
@@ -353,7 +465,7 @@ func (a Controller) Withdraw(c *gin.Context) {
 		    debit = debit + $3, 
 		    bonus = $4 
 		WHERE id = $2`,
-		fmt.Sprintf("{\"kes\":\"%s\"}", balString), uid, betAmount, newBonus,
+		fmt.Sprintf("{\"kes\":\"%s\"}", balString), uid, appliedAmount, newBonus,
 	)
 	if err != nil {
 		tx.Rollback()
@@ -365,17 +477,17 @@ func (a Controller) Withdraw(c *gin.Context) {
 		return
 	}
 
-	// Insert Spribe withdrawal record
-	bet := model.SpribeWithdraw{
+	// Insert Xclat withdrawal record
+	bet := model.XclatWithdraw{
 		UserId:       requestPayload.UserId,
 		SessionToken: requestPayload.SessionToken,
 		Currency:     requestPayload.Currency,
 		Amount:       requestPayload.Amount,
 		Game:         fmt.Sprintf("%v", requestPayload.Game),
-		ActionId:     fmt.Sprintf("%d", requestPayload.ActionId),
+		ActionId:     requestPayload.ActionId,
 		Action:       requestPayload.Action,
 		Provider:     requestPayload.Provider,
-		ProviderTxId: fmt.Sprintf("%d", requestPayload.ProviderTxId),
+		ProviderTxId: requestPayload.ProviderTxId,
 		Platform:     requestPayload.Platform,
 		CreatedAt:    a.getCurrentTime(),
 		UpdatedAt:    a.getCurrentTime(),
@@ -406,13 +518,17 @@ func (a Controller) Withdraw(c *gin.Context) {
 	res := new(model.WithdrawResponse)
 	res.Code = 200
 	res.Message = "ok"
-	res.Data.UserId = fmt.Sprintf("%d", uidInt)
-	res.Data.OldBalance = int(roundedOldBalance)
-	res.Data.NewBalance = int(roundedBalance)
-	res.Data.Currency = "KES"
-	res.Data.OperatorTxId = newUUID
-	res.Data.Provider = requestPayload.Provider
-	res.Data.ProviderTxId = fmt.Sprintf("%d", requestPayload.ProviderTxId)
+	res.Data = transferResponse(
+		200,
+		"ok",
+		fmt.Sprintf("%d", uidInt),
+		newUUID,
+		requestPayload.Provider,
+		requestPayload.ProviderTxId,
+		roundedOldBalance,
+		roundedBalance,
+		a.configuredCurrency(),
+	)
 
 	if logData, err := json.MarshalIndent(res, "", "  "); err == nil {
 		log.Println("WithdrawalResponse:", string(logData))
@@ -443,16 +559,30 @@ func (a Controller) Deposit(c *gin.Context) {
 	var requestPayload model.DepositRequest
 	if err := c.BindJSON(&requestPayload); err != nil {
 		c.JSON(http.StatusBadRequest, model.DepositResponse{
-			Code:    500,
+			Code:    400,
 			Message: "Invalid request",
+		})
+		return
+	}
+	if requestPayload.Amount < 0 {
+		c.JSON(http.StatusOK, model.DepositResponse{
+			Code:    400,
+			Message: "amount must be greater than or equal to zero",
+		})
+		return
+	}
+	if !strings.EqualFold(requestPayload.Provider, "xclat") || !strings.EqualFold(fmt.Sprintf("%v", requestPayload.Game), "aviator") {
+		c.JSON(http.StatusOK, model.DepositResponse{
+			Code:    400,
+			Message: "Invalid provider or game",
 		})
 		return
 	}
 
 	uidInt, err := strconv.Atoi(requestPayload.UserId)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, model.DepositResponse{
-			Code:    500,
+		c.JSON(http.StatusOK, model.DepositResponse{
+			Code:    401,
 			Message: "Invalid userId",
 		})
 		return
@@ -498,9 +628,18 @@ func (a Controller) Deposit(c *gin.Context) {
 	currentBalance := GiveMeCash(bal)
 
 	// Check duplicate transaction
-	isDuplicate, duplicateTxId, _ := CheckDuplicateTransaction(a, fmt.Sprintf("%d", requestPayload.ProviderTxId), "Spribe Deposit")
-	if isDuplicate {
-		log.Println("Duplicate transaction found:", duplicateTxId)
+	duplicate, err := FindDuplicateTransaction(a, requestPayload.ProviderTxId, "Xclat Deposit")
+	if err != nil {
+		tx.Rollback()
+		log.Println("Error checking duplicate transaction:", err)
+		c.JSON(http.StatusInternalServerError, model.DepositResponse{
+			Code:    500,
+			Message: "Internal error",
+		})
+		return
+	}
+	if duplicate != nil {
+		log.Println("Duplicate transaction found:", duplicate.LogId)
 		err := tx.Rollback()
 		if err != nil {
 			log.Println("Error rolling back:", err.Error())
@@ -510,9 +649,21 @@ func (a Controller) Deposit(c *gin.Context) {
 			})
 			return
 		}
-		c.JSON(http.StatusBadRequest, model.WithdrawResponse{
+		oldBalance := duplicate.Balance - duplicate.Amount
+		c.JSON(http.StatusOK, model.DepositResponse{
 			Code:    409,
 			Message: "Duplicate transaction",
+			Data: transferResponse(
+				409,
+				"Duplicate transaction",
+				requestPayload.UserId,
+				duplicate.LogId,
+				requestPayload.Provider,
+				requestPayload.ProviderTxId,
+				oldBalance,
+				duplicate.Balance,
+				a.configuredCurrency(),
+			),
 		})
 		return
 	}
@@ -527,9 +678,9 @@ func (a Controller) Deposit(c *gin.Context) {
 		Amount:       betAmount,
 		CreationDate: a.getCurrentTime(),
 		LogId:        newUUID,
-		Reference:    fmt.Sprintf("%d", requestPayload.ProviderTxId),
-		Remarks:      fmt.Sprintf("Spribe Deposit Transaction Balance: %.2f", newBalance),
-		Subtype:      "Spribe Deposit",
+		Reference:    requestPayload.ProviderTxId,
+		Remarks:      fmt.Sprintf("Xclat Deposit Transaction Balance: %.2f", newBalance),
+		Subtype:      "Xclat Deposit",
 		Type:         "CREDIT",
 		UpdateDate:   a.getCurrentTime(),
 		Customer:     uidInt,
@@ -562,19 +713,19 @@ func (a Controller) Deposit(c *gin.Context) {
 		return
 	}
 
-	// Insert Spribe deposit record
-	bet := model.SpribeDeposit{
+	// Insert Xclat deposit record
+	bet := model.XclatDeposit{
 		SessionToken:         requestPayload.SessionToken,
 		Amount:               requestPayload.Amount,
 		Game:                 fmt.Sprintf("%v", requestPayload.Game),
 		UserId:               requestPayload.UserId,
-		ActionId:             fmt.Sprintf("%d", requestPayload.ActionId),
+		ActionId:             requestPayload.ActionId,
 		Action:               requestPayload.Action,
 		Provider:             requestPayload.Provider,
-		ProviderTxId:         fmt.Sprintf("%d", requestPayload.ProviderTxId),
+		ProviderTxId:         requestPayload.ProviderTxId,
 		Currency:             requestPayload.Currency,
 		Platform:             requestPayload.Platform,
-		WithdrawProviderTxId: fmt.Sprintf("%d", requestPayload.WithdrawProviderTxId),
+		WithdrawProviderTxId: requestPayload.WithdrawProviderTxId,
 		CreatedAt:            a.getCurrentTime(),
 		UpdatedAt:            a.getCurrentTime(),
 	}
@@ -603,13 +754,17 @@ func (a Controller) Deposit(c *gin.Context) {
 	res := new(model.DepositResponse)
 	res.Code = 200
 	res.Message = "ok"
-	res.Data.UserId = fmt.Sprintf("%d", uidInt)
-	res.Data.OldBalance = int(currentBalance)
-	res.Data.NewBalance = int(roundedBalance)
-	res.Data.Currency = "KES"
-	res.Data.OperatorTxId = newUUID
-	res.Data.Provider = requestPayload.Provider
-	res.Data.ProviderTxId = fmt.Sprintf("%d", requestPayload.ProviderTxId)
+	res.Data = transferResponse(
+		200,
+		"ok",
+		fmt.Sprintf("%d", uidInt),
+		newUUID,
+		requestPayload.Provider,
+		requestPayload.ProviderTxId,
+		currentBalance,
+		roundedBalance,
+		a.configuredCurrency(),
+	)
 	if logData, err := json.MarshalIndent(res, "", "  "); err == nil {
 		log.Println("DepositResponse:", string(logData))
 	} else {
@@ -623,16 +778,30 @@ func (a Controller) Rollback(c *gin.Context) {
 	var requestPayload model.RollbackRequest
 	if err := c.BindJSON(&requestPayload); err != nil {
 		c.JSON(http.StatusBadRequest, model.RollbackResponse{
-			Code:    500,
+			Code:    400,
 			Message: "Invalid request",
+		})
+		return
+	}
+	if requestPayload.Amount <= 0 {
+		c.JSON(http.StatusOK, model.RollbackResponse{
+			Code:    400,
+			Message: "amount must be greater than zero",
+		})
+		return
+	}
+	if !strings.EqualFold(requestPayload.Provider, "xclat") || !strings.EqualFold(fmt.Sprintf("%v", requestPayload.Game), "aviator") {
+		c.JSON(http.StatusOK, model.RollbackResponse{
+			Code:    400,
+			Message: "Invalid provider or game",
 		})
 		return
 	}
 
 	uidInt, err := strconv.Atoi(requestPayload.UserId)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, model.RollbackResponse{
-			Code:    500,
+		c.JSON(http.StatusOK, model.RollbackResponse{
+			Code:    401,
 			Message: "Invalid userId",
 		})
 		return
@@ -677,25 +846,46 @@ func (a Controller) Rollback(c *gin.Context) {
 	bonus = math.Floor(bonus*100) / 100
 	currentBalance := GiveMeCash(bal)
 
-	// Get original transaction
-	var trx model.Transaction
-	if err := a.GDB.Where("reference = ? AND subtype LIKE 'Spribe%'", requestPayload.ProviderTxId).First(&trx).Error; err != nil {
+	// Check for duplicate rollback before looking up the original transfer.
+	duplicate, err := FindDuplicateTransaction(a, requestPayload.ProviderTxId, "Xclat ROLLBACK")
+	if err != nil {
 		tx.Rollback()
-		log.Println("Error getting player transaction:", err)
+		log.Println("Error checking duplicate rollback:", err)
 		c.JSON(http.StatusInternalServerError, model.RollbackResponse{
 			Code:    500,
 			Message: "Internal error",
 		})
 		return
 	}
-
-	// Check for duplicate rollback
-	isDuplicate, duplicateTxId, _ := CheckDuplicateTransaction(a, requestPayload.ProviderTxId, "Spribe ROLLBACK")
-	if isDuplicate {
+	if duplicate != nil {
 		tx.Rollback()
-		c.JSON(http.StatusOK, model.ResultResponse{
-			TransactionId: duplicateTxId,
-			Balance:       currentBalance,
+		oldBalance := duplicate.Balance - duplicate.Amount
+		c.JSON(http.StatusOK, model.RollbackResponse{
+			Code:    409,
+			Message: "Duplicate transaction",
+			Data: transferResponse(
+				409,
+				"Duplicate transaction",
+				requestPayload.UserId,
+				duplicate.LogId,
+				requestPayload.Provider,
+				requestPayload.ProviderTxId,
+				oldBalance,
+				duplicate.Balance,
+				a.configuredCurrency(),
+			),
+		})
+		return
+	}
+
+	// Get original transaction
+	var trx model.Transaction
+	if err := a.GDB.Where("reference = ? AND subtype = ?", requestPayload.RollbackProviderTxId, "Xclat Withdrawal").First(&trx).Error; err != nil {
+		tx.Rollback()
+		log.Println("Error getting player transaction:", err)
+		c.JSON(http.StatusOK, model.RollbackResponse{
+			Code:    404,
+			Message: "Original transaction not found",
 		})
 		return
 	}
@@ -704,23 +894,14 @@ func (a Controller) Rollback(c *gin.Context) {
 	betAmount := trx.Amount
 	newUUID := uuid.New().String()
 	transactionType := "CREDIT"
-	if trx.Type == "CREDIT" {
-		transactionType = "DEBIT"
-	}
-	// Adjust balance
-	newBalance := currentBalance
-	if transactionType == "DEBIT" {
-		newBalance = currentBalance - betAmount
-	} else {
-		newBalance = currentBalance + betAmount
-	}
+	newBalance := currentBalance + betAmount
 	transaction := model.Transaction{
 		Amount:       betAmount,
 		CreationDate: a.getCurrentTime(),
 		LogId:        newUUID,
 		Reference:    requestPayload.ProviderTxId,
-		Remarks:      "Spribe Rollback Transaction",
-		Subtype:      "Spribe ROLLBACK",
+		Remarks:      "Xclat Rollback Transaction",
+		Subtype:      "Xclat ROLLBACK",
 		Type:         transactionType,
 		UpdateDate:   a.getCurrentTime(),
 		Customer:     uidInt,
@@ -755,7 +936,7 @@ func (a Controller) Rollback(c *gin.Context) {
 	}
 
 	// Create rollback record
-	refund := model.SpribeRollback{
+	refund := model.XclatRollback{
 		SessionToken:         requestPayload.SessionToken,
 		Amount:               requestPayload.Amount,
 		Game:                 fmt.Sprintf("%v", requestPayload.Game),
@@ -765,6 +946,8 @@ func (a Controller) Rollback(c *gin.Context) {
 		RollbackProviderTxId: requestPayload.RollbackProviderTxId,
 		ActionId:             requestPayload.ActionId,
 		Action:               requestPayload.Action,
+		Currency:             requestPayload.Currency,
+		Platform:             requestPayload.Platform,
 		CreatedAt:            a.getCurrentTime(),
 		UpdatedAt:            a.getCurrentTime(),
 	}
@@ -789,9 +972,19 @@ func (a Controller) Rollback(c *gin.Context) {
 	}
 
 	// Respond
-	//roundedBalance := math.Round(newBalance*100) / 100
 	c.JSON(http.StatusOK, model.RollbackResponse{
 		Code:    200,
 		Message: "ok",
+		Data: transferResponse(
+			200,
+			"ok",
+			requestPayload.UserId,
+			newUUID,
+			requestPayload.Provider,
+			requestPayload.ProviderTxId,
+			currentBalance,
+			newBalance,
+			a.configuredCurrency(),
+		),
 	})
 }

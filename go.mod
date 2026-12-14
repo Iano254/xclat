@@ -1,4 +1,4 @@
-module go/spribe
+module go/xclat
 
 go 1.21
 

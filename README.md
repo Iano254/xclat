@@ -1,7 +1,3 @@
-"# smart-quiz" 
-"# gblp" 
-"# crash-utility" 
-"# spribe" 
-"# spribe" 
-# spribe-crash
 # xclat
+
+Wallet integration service for the xclat crash game.

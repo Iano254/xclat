@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strconv"
+	"time"
+)
 
 type GetCasioGamesResponse struct {
 	Error       string           `json:"error"`
@@ -81,24 +84,17 @@ type WithdrawRequest struct {
 	Currency     string  `json:"currency"`
 	Amount       float64 `json:"amount"`
 	Game         any     `json:"game"`
-	ActionId     int64   `json:"action_id"`
+	ActionId     string  `json:"action_id"`
 	Action       string  `json:"action"`
 	Provider     string  `json:"provider"`
-	ProviderTxId int64   `json:"provider_tx_id"`
+	ProviderTxId string  `json:"provider_tx_id"`
 	Platform     string  `json:"platform"`
+	Promo        *Promo  `json:"promo,omitempty"`
 }
 type WithdrawResponse struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Data    struct {
-		OperatorTxId string `json:"operator_tx_id"`
-		NewBalance   int    `json:"new_balance"`
-		OldBalance   int    `json:"old_balance"`
-		UserId       string `json:"user_id"`
-		Currency     string `json:"currency"`
-		Provider     string `json:"provider"`
-		ProviderTxId string `json:"provider_tx_id"`
-	} `json:"data"`
+	Code    int          `json:"code"`
+	Message string       `json:"message"`
+	Data    TransferData `json:"data"`
 }
 
 type DepositRequest struct {
@@ -106,26 +102,18 @@ type DepositRequest struct {
 	Amount               float64 `json:"amount"`
 	Game                 any     `json:"game"`
 	UserId               string  `json:"user_id"`
-	ActionId             int64   `json:"action_id"`
+	ActionId             string  `json:"action_id"`
 	Action               string  `json:"action"`
 	Provider             string  `json:"provider"`
-	ProviderTxId         int64   `json:"provider_tx_id"`
+	ProviderTxId         string  `json:"provider_tx_id"`
 	Currency             string  `json:"currency"`
 	Platform             string  `json:"platform"`
-	WithdrawProviderTxId int64   `json:"withdraw_provider_tx_id"`
+	WithdrawProviderTxId string  `json:"withdraw_provider_tx_id"`
 }
 type DepositResponse struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Data    struct {
-		OperatorTxId string `json:"operator_tx_id"`
-		NewBalance   int    `json:"new_balance"`
-		OldBalance   int    `json:"old_balance"`
-		UserId       string `json:"user_id"`
-		Currency     string `json:"currency"`
-		Provider     string `json:"provider"`
-		ProviderTxId string `json:"provider_tx_id"`
-	} `json:"data"`
+	Code    int          `json:"code"`
+	Message string       `json:"message"`
+	Data    TransferData `json:"data"`
 }
 type RollbackRequest struct {
 	SessionToken         string  `json:"session_token"`
@@ -137,19 +125,37 @@ type RollbackRequest struct {
 	RollbackProviderTxId string  `json:"rollback_provider_tx_id"`
 	ActionId             string  `json:"action_id"`
 	Action               string  `json:"action"`
+	Currency             string  `json:"currency"`
+	Platform             string  `json:"platform"`
+}
+
+type Promo struct {
+	Active        bool    `json:"active"`
+	Type          string  `json:"type"`
+	FreeBetId     int64   `json:"free_bet_id"`
+	Amount        float64 `json:"amount"`
+	MaxMultiplier float64 `json:"max_multiplier"`
 }
 type RollbackResponse struct {
-	Code    int    `json:"code"`
-	Message string `json:"message"`
-	Data    struct {
-		UserId       string `json:"user_id"`
-		OperatorTxId string `json:"operator_tx_id"`
-		Provider     string `json:"provider"`
-		ProviderTxId string `json:"provider_tx_id"`
-		OldBalance   int    `json:"old_balance"`
-		NewBalance   int    `json:"new_balance"`
-		Currency     string `json:"currency"`
-	} `json:"data"`
+	Code    int          `json:"code"`
+	Message string       `json:"message"`
+	Data    TransferData `json:"data"`
+}
+
+type TransferData struct {
+	UserId       string `json:"user_id"`
+	OperatorTxId string `json:"operator_tx_id"`
+	Provider     string `json:"provider"`
+	ProviderTxId string `json:"provider_tx_id"`
+	OldBalance   Money  `json:"old_balance"`
+	NewBalance   Money  `json:"new_balance"`
+	Currency     string `json:"currency"`
+}
+
+type Money float64
+
+func (m Money) MarshalJSON() ([]byte, error) {
+	return []byte(strconv.FormatFloat(float64(m), 'f', 2, 64)), nil
 }
 
 type WalletResponse struct {
